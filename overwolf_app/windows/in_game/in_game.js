@@ -36,6 +36,8 @@ overwolf.windows.onMessageReceived.addListener((message) => {
 });
 
 const imageCache = {};
+const imageCacheTs = {};
+const ICON_NOT_FOUND_TTL = 5 * 60 * 1000; // промах кэшируем не навсегда: новые иконки подхватятся без перезапуска
 
 function applyHeroImage(element, heroName) {
     if (!heroName) return;
@@ -53,9 +55,28 @@ function applyHeroImage(element, heroName) {
         }
     }
 
+    function tryNext(urls, i = 0) {
+        if (i >= urls.length) {
+            imageCache[heroName] = 'not_found';
+            imageCacheTs[heroName] = Date.now();
+            setFallback();
+            return;
+        }
+        let img = new Image();
+        img.onload = () => {
+            imageCache[heroName] = urls[i];
+            element.style.backgroundImage = `url('${urls[i]}')`;
+        };
+        img.onerror = () => tryNext(urls, i + 1);
+        img.src = urls[i];
+    }
+
     if (imageCache[heroName] === 'not_found') {
-        setFallback();
-        return;
+        if (Date.now() - (imageCacheTs[heroName] || 0) < ICON_NOT_FOUND_TTL) {
+            setFallback();
+            return;
+        }
+        delete imageCache[heroName];
     } else if (imageCache[heroName]) {
         element.style.backgroundImage = `url('${imageCache[heroName]}')`;
         return;
@@ -64,17 +85,22 @@ function applyHeroImage(element, heroName) {
     element.style.backgroundImage = `url('${localUrl}')`;
     let img = new Image();
     img.onload = () => { imageCache[heroName] = localUrl; };
-    img.onerror = () => {
-        let imgGit = new Image();
-        imgGit.onload = () => { 
-            imageCache[heroName] = githubUrl; 
-            element.style.backgroundImage = `url('${githubUrl}')`; 
-        };
-        imgGit.onerror = () => { 
-            imageCache[heroName] = 'not_found'; 
-            setFallback(); 
-        };
-        imgGit.src = githubUrl;
+    img.onerror = async () => {
+        // Имя файла могло разойтись с именем героя в базе: спрашиваем индекс
+        // иконок (index.json), который пишет build_scripts/update_icons_from_tiermaker.py.
+        let urls = [];
+        try {
+            let file = (bgWindow && bgWindow.marvelLogic && bgWindow.marvelLogic.resolveHeroIcon)
+                ? await bgWindow.marvelLogic.resolveHeroIcon(heroName) : null;
+            if (file && file !== `${formatted}.png`) {
+                urls.push(`../../resources/heroes_icons/${file}`);
+                urls.push(`https://raw.githubusercontent.com/Sankyuubigan/rivals_counter_peaks/master/overwolf_app/resources/heroes_icons/${file}`);
+            }
+        } catch (e) {
+            console.warn('[ICON] индекс иконок недоступен:', e);
+        }
+        urls.push(githubUrl);
+        tryNext(urls);
     };
     img.src = localUrl;
 }

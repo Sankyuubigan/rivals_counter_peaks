@@ -150,6 +150,42 @@ class CounterpickLogic {
         return formatted;
     }
 
+    // Индекс иконок (resources/heroes_icons/index.json) — его пишет
+    // build_scripts/update_icons_from_tiermaker.py из фактического содержимого папки.
+    async heroIconIndex() {
+        if (this._iconIndex) return this._iconIndex;
+        if (!this._iconIndexPromise) {
+            this._iconIndexPromise = fetch('resources/heroes_icons/index.json?t=' + Date.now())
+                .then(r => r.ok ? r.json() : { icons: {} })
+                .then(d => (this._iconIndex = (d && d.icons) || {}))
+                .catch(() => (this._iconIndex = {}));
+        }
+        return this._iconIndexPromise;
+    }
+
+    // Ищет файл иконки, если имя файла не совпало с именем героя в базе.
+    // Сначала точное совпадение, затем совпадение по набору слов без "the"
+    // (Gorr ~ Gorr The God Butcher, The Punisher ~ Punisher). Хардкода пар нет.
+    async resolveHeroIcon(heroName) {
+        const key = this.heroIconName(heroName);
+        if (!key) return null;
+        const icons = await this.heroIconIndex();
+        if (icons[key]) return icons[key];
+        const tokens = key.split('_').filter(t => t && t !== 'the');
+        if (!tokens.length) return null;
+        let best = null, bestScore = 0;
+        for (const [name, file] of Object.entries(icons)) {
+            const other = name.split('_').filter(t => t && t !== 'the');
+            if (!other.length) continue;
+            const common = tokens.filter(t => other.includes(t)).length;
+            // Делим на длину КОРОТКОГО имени: "Gorr" полностью входит в
+            // "Gorr The God Butcher" (1.0), а "Doctor Doom" в "Doctor Strange" — 0.5.
+            const score = common / Math.min(tokens.length, other.length);
+            if (score > bestScore) { bestScore = score; best = file; }
+        }
+        return bestScore >= 0.75 ? best : null;
+    }
+
     doesMapAffectScores(mapName) {
         if (!mapName) return false;
         let lowerMap = mapName.toLowerCase();

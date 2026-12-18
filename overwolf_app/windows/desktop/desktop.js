@@ -51,6 +51,8 @@ if (!window.__appLoggerInstalled) {
 }
 
 const imageCache = {};
+const imageCacheTs = {};
+const ICON_NOT_FOUND_TTL = 5 * 60 * 1000; // промах кэшируем не навсегда: новые иконки подхватятся без перезапуска
 
 function applyHeroImage(element, heroName) {
     if (!heroName) return;
@@ -68,9 +70,28 @@ function applyHeroImage(element, heroName) {
         }
     }
 
+    function tryNext(urls, i = 0) {
+        if (i >= urls.length) {
+            imageCache[heroName] = 'not_found';
+            imageCacheTs[heroName] = Date.now();
+            setFallback();
+            return;
+        }
+        let img = new Image();
+        img.onload = () => {
+            imageCache[heroName] = urls[i];
+            element.style.backgroundImage = `url('${urls[i]}')`;
+        };
+        img.onerror = () => tryNext(urls, i + 1);
+        img.src = urls[i];
+    }
+
     if (imageCache[heroName] === 'not_found') {
-        setFallback();
-        return;
+        if (Date.now() - (imageCacheTs[heroName] || 0) < ICON_NOT_FOUND_TTL) {
+            setFallback();
+            return;
+        }
+        delete imageCache[heroName];
     } else if (imageCache[heroName]) {
         element.style.backgroundImage = `url('${imageCache[heroName]}')`;
         return;
@@ -79,17 +100,22 @@ function applyHeroImage(element, heroName) {
     element.style.backgroundImage = `url('${localUrl}')`;
     let img = new Image();
     img.onload = () => { imageCache[heroName] = localUrl; };
-    img.onerror = () => {
-        let imgGit = new Image();
-        imgGit.onload = () => { 
-            imageCache[heroName] = githubUrl; 
-            element.style.backgroundImage = `url('${githubUrl}')`; 
-        };
-        imgGit.onerror = () => { 
-            imageCache[heroName] = 'not_found'; 
-            setFallback(); 
-        };
-        imgGit.src = githubUrl;
+    img.onerror = async () => {
+        // Имя файла могло разойтись с именем героя в базе: спрашиваем индекс
+        // иконок (index.json), который пишет build_scripts/update_icons_from_tiermaker.py.
+        let urls = [];
+        try {
+            let file = (bgWindow && bgWindow.marvelLogic && bgWindow.marvelLogic.resolveHeroIcon)
+                ? await bgWindow.marvelLogic.resolveHeroIcon(heroName) : null;
+            if (file && file !== `${formatted}.png`) {
+                urls.push(`../../resources/heroes_icons/${file}`);
+                urls.push(`https://raw.githubusercontent.com/Sankyuubigan/rivals_counter_peaks/master/overwolf_app/resources/heroes_icons/${file}`);
+            }
+        } catch (e) {
+            console.warn('[ICON] индекс иконок недоступен:', e);
+        }
+        urls.push(githubUrl);
+        tryNext(urls);
     };
     img.src = localUrl;
 }
@@ -459,7 +485,7 @@ function openTab(tabId, btn) {
 // --- ЛОГИКА ОБНОВЛЕНИЯ БАЗ ДАННЫХ ---
 const DB_GITHUB_API = "https://api.github.com/repos/Sankyuubigan/rivals_counter_peaks/contents/overwolf_app/database/stats?ref=master";
 
-function renderDbList(githubFiles = []) {
+async function renderDbList(githubFiles = []) {
     const container = document.getElementById('db-list-container');
     if (!container) return;
     
@@ -468,9 +494,21 @@ function renderDbList(githubFiles = []) {
     const activeDbName = localStorage.getItem('active_db_name') || 'local';
     const savedDbs = JSON.parse(localStorage.getItem('saved_dbs') || '{}');
     
-    const builtInFileName = (bgWindow.marvelLogic && bgWindow.marvelLogic.gameEntities) 
+    // Имя базы «из коробки» берём из latest.json: скрипт сбора пишет туда
+    // самый свежий локальный файл. default_db_file — только фоллбэк, он
+    // отстаёт от latest.json и показывал в списке устаревшее имя.
+    let builtInFileName = (bgWindow.marvelLogic && bgWindow.marvelLogic.gameEntities) 
         ? bgWindow.marvelLogic.gameEntities.default_db_file 
         : 'Встроенная база';
+    try {
+        const latestRes = await fetch('../../database/stats/latest.json?t=' + Date.now());
+        if (latestRes.ok) {
+            const latest = await latestRes.json();
+            if (latest && latest.current) builtInFileName = latest.current;
+        }
+    } catch (e) {
+        console.warn('[DB] latest.json недоступен, показываю default_db_file:', e);
+    }
 
     container.appendChild(createDbRowItem(builtInFileName + " (Из коробки)", 'local', null, activeDbName === 'local', true));
 

@@ -4,6 +4,7 @@ import logging
 import random
 import re
 import os
+import socket
 import sys
 from playwright.sync_api import sync_playwright
 
@@ -42,16 +43,43 @@ def extract_map_filename(img_src):
     match = re.search(r'images/Map/(img_map_\w+)\.png', img_src)
     return match.group(1) if match else None
 
+SITE_HOST = "rivalsmeta.com"
+
+
+def resolve_site_ipv4(host=SITE_HOST):
+    """IPv4-адрес сайта для пининга в Chromium.
+
+    Chromium ходит в DNS сам (async DNS) и получает AAAA-записи Cloudflare,
+    хотя глобального IPv6 у машины нет: коннект по IPv6 висит до таймаута
+    (Page.goto: Timeout / ERR_CONNECTION_RESET), а по IPv4 сайт открывается
+    за доли секунды. Системный резолвер (getaddrinfo) AAAA в такой ситуации
+    не отдаёт, поэтому берём IPv4 здесь и прибиваем его флагом
+    --host-resolver-rules, минуя кривой DNS-путь Chromium.
+    """
+    try:
+        infos = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+        return infos[0][4][0]
+    except OSError as e:
+        logger.warning(f"Не удалось получить IPv4 для {host}: {e}")
+        return None
+
+
 def init_browser(playwright):
     """Запускает браузер один раз для всей сессии."""
+    args = [
+        '--disable-blink-features=AutomationControlled',
+        '--start-maximized',
+        '--no-sandbox',
+        '--disable-infobars'
+    ]
+    site_ip = resolve_site_ipv4()
+    if site_ip:
+        args.append(f'--host-resolver-rules=MAP {SITE_HOST} {site_ip}')
+        logger.info(f"Chromium: {SITE_HOST} прибит к IPv4 {site_ip} (обход зависания на IPv6)")
+
     browser = playwright.chromium.launch(
         headless=False,  # Видимое окно
-        args=[
-            '--disable-blink-features=AutomationControlled',
-            '--start-maximized',
-            '--no-sandbox',
-            '--disable-infobars'
-        ]
+        args=args
     )
     
     context = browser.new_context(
