@@ -418,13 +418,16 @@ class CounterpickLogic {
         return { scores: finalScores, optimalTeam: optimalTeam };
     }
 
-    applyFavoriteTeamupBonus(scores, allyHeroes = [], favoriteTeamupNames = []) {
+    applyFavoriteTeamupBonus(scores, allyHeroes = [], favoriteTeamupNames = [], myHero = null) {
         if (!favoriteTeamupNames || favoriteTeamupNames.length === 0) return scores;
         if (!this.teamupsData || this.teamupsData.length === 0) return scores;
 
         let bonus = parseFloat(localStorage.getItem('favTeamupBonus'));
         if (isNaN(bonus)) bonus = this.FAVORITE_TEAMUP_BONUS;
         let allySet = new Set((allyHeroes || []).map(h => h.toLowerCase()));
+        // Мой герой — НЕ тиммейт: если я переключусь на получателя бонуса,
+        // "союзник"-якорь исчезнет вместе со мной, тимап не активен.
+        if (myHero) allySet.delete(this.normalizeHeroName(myHero).toLowerCase());
 
         for (let tu of this.teamupsData) {
             if (!favoriteTeamupNames.includes(tu.name)) continue;
@@ -444,12 +447,14 @@ class CounterpickLogic {
         return scores;
     }
 
-    getFavoriteTeamupBoosts(allyHeroes = [], favoriteTeamupNames = []) {
+    getFavoriteTeamupBoosts(allyHeroes = [], favoriteTeamupNames = [], myHero = null) {
         let boosts = {};
         if (!favoriteTeamupNames || favoriteTeamupNames.length === 0) return boosts;
         if (!this.teamupsData || this.teamupsData.length === 0) return boosts;
 
         let allySet = new Set((allyHeroes || []).map(h => h.toLowerCase()));
+        // Мой герой — НЕ тиммейт (см. applyFavoriteTeamupBonus).
+        if (myHero) allySet.delete(this.normalizeHeroName(myHero).toLowerCase());
 
         for (let tu of this.teamupsData) {
             if (!favoriteTeamupNames.includes(tu.name)) continue;

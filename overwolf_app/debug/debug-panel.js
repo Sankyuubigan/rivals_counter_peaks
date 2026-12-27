@@ -135,7 +135,7 @@
     function resetResults() {
         window.latestData = {
             map: null, is_map_effective: false,
-            enemy_heroes: [], ally_heroes: [], banned_heroes: [],
+            enemy_heroes: [], ally_heroes: [], my_hero: null, banned_heroes: [],
             counter_scores: {}, effective_team: []
         };
         if (typeof updateManualCounterpicks === 'function') updateManualCounterpicks();
@@ -193,6 +193,8 @@
             is_map_effective: isMapEffective,
             enemy_heroes: enemyHeroes,
             ally_heroes: allyHeroes,
+            // В debug-панели нет понятия "мой герой" (трей в ней не рендерится)
+            my_hero: null,
             banned_heroes: bannedHeroes,
             counter_scores: result.scores,
             effective_team: result.optimalTeam

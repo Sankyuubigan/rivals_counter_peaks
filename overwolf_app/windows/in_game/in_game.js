@@ -235,23 +235,26 @@ function renderUI(data) {
     let hideAllies = localStorage.getItem('hideAllies') === 'true';
     let priorityFirst = localStorage.getItem('priorityFirst') === 'true';
     let favoriteTeamups = JSON.parse(localStorage.getItem('favoriteTeamups') || '[]');
+    // Мой герой (is_local): он в списке союзников, но для тимапов НЕ тиммейт —
+    // если я переключусь на рекомендованного героя, моего героя в команде не будет.
+    let myHero = data.my_hero || null;
 
     let countersScores = Object.assign({}, data.counter_scores);
 
     let boostedMap = {};
     if (favoriteTeamups.length > 0 && bgWindow.marvelLogic && bgWindow.marvelLogic.applyFavoriteTeamupBonus) {
         countersScores = bgWindow.marvelLogic.applyFavoriteTeamupBonus(
-            countersScores, data.ally_heroes, favoriteTeamups
+            countersScores, data.ally_heroes, favoriteTeamups, myHero
         );
     }
     if (favoriteTeamups.length > 0 && bgWindow.marvelLogic && bgWindow.marvelLogic.getFavoriteTeamupBoosts) {
-        boostedMap = bgWindow.marvelLogic.getFavoriteTeamupBoosts(data.ally_heroes, favoriteTeamups);
+        boostedMap = bgWindow.marvelLogic.getFavoriteTeamupBoosts(data.ally_heroes, favoriteTeamups, myHero);
     }
 
     let counters = Object.entries(countersScores).sort((a, b) => b[1] - a[1]);
     
     if (hideAllies) {
-        counters = counters.filter(([hero, score]) => !data.ally_heroes.includes(hero));
+        counters = counters.filter(([hero, score]) => !data.ally_heroes.includes(hero) && hero !== myHero);
     }
 
     if (data.banned_heroes && data.banned_heroes.length > 0) {
@@ -267,7 +270,7 @@ function renderUI(data) {
     }
 
     counters.forEach(([hero, score]) => {
-        let isAlly = data.ally_heroes.includes(hero);
+        let isAlly = data.ally_heroes.includes(hero) || hero === myHero;
         let isEffective = data.effective_team.includes(hero);
         
         if (score > 0 || isEffective || isAlly) {

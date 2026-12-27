@@ -256,18 +256,21 @@ window.latestData = {
     is_map_effective: false,
     enemy_heroes:[],
     ally_heroes: [],
+    my_hero: null,
     banned_heroes:[],
     counter_scores: {},
     effective_team:[]
 };
 
-let matchState = { 
-    rosters: {}, 
-    map: null, 
+let matchState = {
+    rosters: {},
+    map: null,
     matchId: null,
     bannedCharacters:[],
     lastRawBans: null,
-    lastProcessedBans: null
+    lastProcessedBans: null,
+    selectedCharacter: null,
+    lastMyHero: null
 };
 // Гарантирует, что очистка трея происходит РОВНО 1 раз на каждый новый матч.
 let trayClearedForMatchId = null;
@@ -323,6 +326,39 @@ function parseBannedCharacters(rawBans) {
     return[];
 }
 
+// Парсер selected_character (герой локального игрока). Дока Overwolf (Marvel
+// Rivals GEP): '[{"character_id":1047,"character_name":"JEFF THE LAND SHARK"}]' —
+// имя и ID подсвеченного И выбранного персонажа, поэтому записей может быть
+// несколько. Возвращает массив записей или null.
+function parseSelectedCharacter(rawSelected) {
+    if (rawSelected === undefined || rawSelected === null || rawSelected === "" || rawSelected === "null") {
+        return null;
+    }
+
+    let parsed = rawSelected;
+    let attempts = 0;
+
+    // Overwolf любит присылать JSON внутри JSON'а (как у банов)
+    while (typeof parsed === 'string' && attempts < 3) {
+        try {
+            let tmp = JSON.parse(parsed);
+            if (typeof tmp === 'string' || typeof tmp === 'object') {
+                parsed = tmp;
+            } else {
+                break;
+            }
+        } catch(e) {
+            break;
+        }
+        attempts++;
+    }
+
+    if (Array.isArray(parsed)) return parsed;
+    if (typeof parsed === 'object' && parsed !== null) return [parsed];
+    if (typeof parsed === 'string' && parsed.trim()) return [{ character_name: parsed.trim() }];
+    return null;
+}
+
 function updateStateFromInfo(info) {
     if (!info || !info.match_info) return false;
     
@@ -350,7 +386,17 @@ function updateStateFromInfo(info) {
             matchState.rosters = {};
             matchState.bannedCharacters =[];
             matchState.lastProcessedBans = null;
-            console.log("[MATCH_STATE] Карта сброшена, очищаем ростеры и баны.");
+            matchState.selectedCharacter = null;
+            console.log("[MATCH_STATE] Карта сброшена, очищаем ростеры, баны и selected_character.");
+        }
+    }
+
+    if (mi.selected_character !== undefined) {
+        let parsedSel = parseSelectedCharacter(mi.selected_character);
+        if (JSON.stringify(matchState.selectedCharacter) !== JSON.stringify(parsedSel)) {
+            matchState.selectedCharacter = parsedSel;
+            changed = true;
+            console.log("[MATCH_STATE] selected_character:", JSON.stringify(parsedSel));
         }
     }
 
@@ -411,12 +457,15 @@ function clearTrayForNewMatch(newMatchId) {
     matchState.bannedCharacters = [];
     matchState.lastProcessedBans = null;
     matchState.lastRawBans = null;
+    matchState.selectedCharacter = null;
+    matchState.lastMyHero = null;
 
     window.latestData = {
         map: null,
         is_map_effective: false,
         enemy_heroes: [],
         ally_heroes: [],
+        my_hero: null,
         banned_heroes: [],
         counter_scores: {},
         effective_team: []
@@ -429,7 +478,8 @@ function processGameData() {
         if (!window.marvelLogic.isReady) return;
 
         let enemyHeroes = [], allyHeroes = [], bannedHeroes =[];
-        
+        let localHeroName = null, localHeroId = null;
+
         for (let key in matchState.rosters) {
             let r = matchState.rosters[key];
             if (!r) continue;
@@ -442,11 +492,53 @@ function processGameData() {
                     ? window.marvelLogic.gameEntities.heroes[idKey] : null;
                 if (byId) resolvedName = byId;
             }
+            // Моя запись в ростере (дока Overwolf: is_local = true у локального игрока)
+            if (r.is_local === true) {
+                if (resolvedName && resolvedName !== "UNKNOWN" && resolvedName !== "null") {
+                    localHeroName = resolvedName;
+                }
+                if (r.character_id != null) localHeroId = String(r.character_id);
+            }
             if (resolvedName && resolvedName !== "UNKNOWN" && resolvedName !== "null") {
                 let normName = window.marvelLogic.normalizeHeroName(resolvedName);
                 if (r.is_teammate === false) enemyHeroes.push(normName);
                 else if (r.is_teammate === true) allyHeroes.push(normName);
             }
+        }
+
+        // Мой собственный герой: первично — is_local из ростера; фоллбэк —
+        // selected_character из match_info, но только если записи однозначны
+        // (дока: там могут быть и highlighted, и selected — при конфликте не угадываем).
+        let myHeroNorm = null;
+        if (localHeroName) {
+            myHeroNorm = window.marvelLogic.normalizeHeroName(localHeroName);
+        } else if (localHeroId && window.marvelLogic.gameEntities && window.marvelLogic.gameEntities.heroes) {
+            let nameFromId = window.marvelLogic.gameEntities.heroes[localHeroId];
+            if (nameFromId) myHeroNorm = window.marvelLogic.normalizeHeroName(nameFromId);
+        }
+        if (!myHeroNorm && matchState.selectedCharacter) {
+            let candidates = [];
+            for (let entry of matchState.selectedCharacter) {
+                if (!entry) continue;
+                let name = entry.character_name;
+                if ((!name || name === "UNKNOWN" || name === "null") && entry.character_id != null
+                    && window.marvelLogic.gameEntities && window.marvelLogic.gameEntities.heroes) {
+                    name = window.marvelLogic.gameEntities.heroes[String(entry.character_id)];
+                }
+                if (name && name !== "UNKNOWN" && name !== "null") {
+                    candidates.push(window.marvelLogic.normalizeHeroName(name));
+                }
+            }
+            let uniq = [...new Set(candidates)];
+            if (uniq.length === 1) {
+                myHeroNorm = uniq[0];
+            } else if (uniq.length > 1) {
+                console.log("[DIAG] selected_character неоднозначен (highlighted + selected?), пропускаем:", uniq);
+            }
+        }
+        if (myHeroNorm !== matchState.lastMyHero) {
+            matchState.lastMyHero = myHeroNorm;
+            console.log("[LOGIC] Мой герой:", myHeroNorm || "(не определён)");
         }
         
         let safeBanned = Array.isArray(matchState.bannedCharacters) ? matchState.bannedCharacters :[];
@@ -522,6 +614,7 @@ function processGameData() {
             is_map_effective: isMapEffective,
             enemy_heroes: enemyHeroes,
             ally_heroes: allyHeroes,
+            my_hero: myHeroNorm,
             banned_heroes: bannedHeroes,
             counter_scores: result.scores,
             effective_team: result.optimalTeam
